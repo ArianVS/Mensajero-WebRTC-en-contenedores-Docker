@@ -26,3 +26,9 @@
   - *Advertencia `NET::ERR_CERT_AUTHORITY_INVALID` en navegador:* Comportamiento esperado por el certificado autofirmado local de Caddy; se validó aceptando la excepción de seguridad en ambos puertos[cite: 4, 5].
 - **Uso de IA en esta fase:** Apoyo en la estructura declarativa de `Caddyfile` y `compose.yaml`, diagnóstico de requisitos de virtualización en Windows y redacción de la bitácora.
 - **Próximo paso:** Completar Fase 2 (Sesión 2.3) implementando el servidor de señalización WebSocket en cada nodo, su interconexión por nombre de servicio (`nodo-a` ↔ `nodo-b`) y las pruebas de intercambio de mensajes desde consola con logs visibles.
+
+## 2026-11-22 — Fase 2 (Sesión 2.3): Señalización WebSocket entre nodos y prueba sin interfaz
+- **Avance:** Se implementó el servidor y cliente WebSocket (`ws`) en `src/server.js` junto con el endpoint `POST /api/send`, configurando el enlace bidireccional automático entre `nodo-a` y `nodo-b` mediante DNS interno de Docker (`PEER_URL=ws://nodo-b:3000` y `ws://nodo-a:3000`). Se validó el intercambio de mensajes en ambos sentidos desde consola con `curl`, evidenciando la recepción en los logs de ambos contenedores.
+- **Decisiones:** Se evitó cualquier dirección IP fija en el código utilizando nombres de servicio de `compose.yaml` sobre la red `webrtc-net` y agregando reconexión automática cada 3 segundos ante arranques desfasados de los contenedores.
+- **Uso de IA en esta fase:** Apoyo en la estructura del cliente/servidor WebSocket en `src/server.js`, comandos de prueba en consola y redacción de la bitácora.
+- **Próximo paso:** Iniciar Fase 3 implementando la negociación WebRTC completa (`RTCPeerConnection`, ofertas/respuestas `SDP`, intercambio de candidatos `ICE` con Coturn, `RTCDataChannel` y transmisión de audio/video en la interfaz web).
