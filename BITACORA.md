@@ -6,7 +6,7 @@
 
 ## 2026-11-17 — Fase 1: Investigación, Arquitectura y UML
 - **Avance:** Se completó la investigación técnica sobre contenedores Docker, redes bridge con DNS interno, señalización vía WebSockets, negociación SDP/ICE y transferencia fragmentada por `RTCDataChannel`.
-- **Artefactos generados:** Informe de investigación en PDF (`docs/Informe_Investigacion_Fase1_WebRTC_UTP.pdf`), bosquejo de interfaz y diagramas UML de componentes, despliegue y secuencia en PlantUML (`docs/uml/`).
+- **Artefactos generados:** Informe de investigación en PDF (`docs/Informe_Investigacion_WebRTC.pdf`), bosquejo de interfaz y diagramas UML de componentes, despliegue y secuencia en PlantUML (`docs/uml/`).
 - **Decisiones:** Se eligió Docker + Docker Compose por bajo consumo de recursos, Caddy como proxy inverso con TLS local automático para habilitar `getUserMedia()`, Node.js + `ws` en backend y Vanilla JS en frontend.
 - **Uso de IA en esta fase:** Apoyo en redacción, síntesis de conceptos técnicos y corrección de sintaxis en los scripts de PlantUML.
 - **Próximo paso:** Iniciar Fase 2 construyendo las imágenes Docker, la red bridge y el enlace de señalización entre `nodo-a` y `nodo-b`.
@@ -32,3 +32,9 @@
 - **Decisiones:** Se evitó cualquier dirección IP fija en el código utilizando nombres de servicio de `compose.yaml` sobre la red `webrtc-net` y agregando reconexión automática cada 3 segundos ante arranques desfasados de los contenedores.
 - **Uso de IA en esta fase:** Apoyo en la estructura del cliente/servidor WebSocket en `src/server.js`, comandos de prueba en consola y redacción de la bitácora.
 - **Próximo paso:** Iniciar Fase 3 implementando la negociación WebRTC completa (`RTCPeerConnection`, ofertas/respuestas `SDP`, intercambio de candidatos `ICE` con Coturn, `RTCDataChannel` y transmisión de audio/video en la interfaz web).
+
+## 2026-11-25 — Fase 3 (Sesión 3.1): Interfaz web, puente WebSocket y chat P2P (`RTCDataChannel`)
+- **Avance:** Se actualizó el servidor de señalización (`src/server.js`) para enrutar mensajes bidireccionales entre los navegadores y los contenedores pares (`nodo-a` ↔ `nodo-b`), y se implementó la interfaz web en dos columnas (`src/public/index.html` y `src/public/app.js`) con indicador de estado de conexión, negociación WebRTC (`Offer`/`Answer` SDP + *Trickle ICE* con Coturn), chat de texto directo sobre `RTCDataChannel` (`ordered: true`) y alerta visual inmediata ante la desconexión del otro extremo.
+- **Decisiones:** Se introdujo la bandera `ws.isPeerNode` mediante el evento `node-handshake` para distinguir conexiones entre contenedores de clientes web y evitar bucles infinitos de reenvío; se separó la lógica de cliente en `app.js` con detección automática de protocolo `wss:` detrás de Caddy y manejo de desconexión en doble capa (`beforeunload` con `peer-bye` + `onconnectionstatechange`).
+- **Uso de IA en esta fase:** Apoyo en la estructuración del cliente WebRTC (`RTCPeerConnection` / `RTCDataChannel`), diseño CSS de la interfaz de dos columnas y redacción de la entrada en bitácora.
+- **Próximo paso:** Implementar en la Sesión 3.2 la transferencia fragmentada de archivos ($\ge 20\text{ MB}$) por `RTCDataChannel` con barra de progreso, verificación de integridad, reproductor multimedia en el receptor y manejo visible de transferencias interrumpidas.

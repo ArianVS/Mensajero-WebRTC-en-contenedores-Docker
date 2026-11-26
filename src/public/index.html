@@ -5,29 +5,60 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Mensajero WebRTC - UTP</title>
   <style>
-    body { font-family: Arial, sans-serif; margin: 2rem; background: #f4f6f8; }
-    .card { background: white; padding: 1.5rem; border-radius: 8px; max-width: 500px; box-shadow: 0 2px 6px rgba(0,0,0,0.1); }
-    .badge { display: inline-block; padding: 0.25rem 0.6rem; background: #d5e8d4; color: #1a7f37; border-radius: 4px; font-weight: bold; }
+    * { box-sizing: border-box; font-family: Arial, sans-serif; }
+    body { margin: 0; padding: 1.5rem; background: #f0f2f5; color: #1f2328; }
+    .error-banner { display: none; max-width: 1100px; margin: 0 auto 1rem auto; padding: 0.85rem 1rem; background: #fee2e2; border: 1px solid #ef4444; color: #991b1b; border-radius: 8px; font-weight: bold; }
+    .layout { display: grid; grid-template-columns: 1.4fr 1fr; gap: 1.2rem; max-width: 1100px; margin: auto; }
+    .panel { background: #fff; border-radius: 10px; padding: 1.2rem; box-shadow: 0 2px 8px rgba(0,0,0,0.08); display: flex; flex-direction: column; }
+    .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; border-bottom: 1px solid #e5e7eb; padding-bottom: 0.6rem; }
+    .badge { padding: 0.25rem 0.65rem; border-radius: 999px; font-size: 0.85rem; font-weight: bold; background: #d5e8d4; color: #1a7f37; }
+    .badge.warn { background: #fff3cd; color: #856404; }
+    .badge.err { background: #fee2e2; color: #991b1b; }
+    .video-box { background: #1e293b; border-radius: 8px; height: 340px; display: flex; align-items: center; justify-content: center; color: #94a3b8; margin-bottom: 1rem; }
+    .controls { display: flex; gap: 0.6rem; flex-wrap: wrap; }
+    button { padding: 0.55rem 1rem; border: none; border-radius: 6px; cursor: pointer; font-weight: bold; background: #0969da; color: white; }
+    button:disabled { background: #94a3b8; cursor: not-allowed; }
+    .messages { flex: 1; height: 320px; overflow-y: auto; border: 1px solid #e5e7eb; border-radius: 8px; padding: 0.8rem; margin-bottom: 0.8rem; display: flex; flex-direction: column; gap: 0.5rem; background: #fafafa; }
+    .msg { max-width: 80%; padding: 0.5rem 0.8rem; border-radius: 8px; font-size: 0.92rem; }
+    .msg.mine { align-self: flex-end; background: #0969da; color: white; }
+    .msg.peer { align-self: flex-start; background: #e5e7eb; color: #1f2328; }
+    .msg small { display: block; font-size: 0.72rem; opacity: 0.8; margin-bottom: 0.2rem; }
+    .chat-form { display: flex; gap: 0.5rem; }
+    input[type="text"] { flex: 1; padding: 0.55rem; border: 1px solid #cbd5e1; border-radius: 6px; }
   </style>
 </head>
 <body>
-  <div class="card">
-    <h2>Mensajero Distribuido WebRTC</h2>
-    <!-- Aquí mostraremos dinámicamente el nombre del contenedor que respondió -->
-    <p>Conectado al contenedor: <span id="node-name" class="badge">Cargando...</span></p>
+  <!-- Alerta visible para errores (desconexión del otro extremo, permisos, etc.) -->
+  <div id="error-banner" class="error-banner"></div>
+
+  <div class="layout">
+    <!-- Columna Izquierda: Estado P2P y zona de video -->
+    <div class="panel">
+      <div class="header">
+        <strong>Nodo: <span id="node-name">...</span></strong>
+        <span id="p2p-status" class="badge warn">Otro extremo: Desconectado</span>
+      </div>
+      <div class="video-box">
+        Zona de video (Se activará en la Sesión 3)
+      </div>
+      <div class="controls">
+        <button id="btn-connect">Conectar con el otro extremo</button>
+      </div>
+    </div>
+
+    <!-- Columna Derecha: Chat P2P -->
+    <div class="panel">
+      <div class="header">
+        <strong>Chat en Tiempo Real (SCTP / DTLS)</strong>
+      </div>
+      <div id="messages" class="messages"></div>
+      <form id="chat-form" class="chat-form">
+        <input id="chat-input" type="text" placeholder="Escribe un mensaje..." autocomplete="off" required />
+        <button type="submit">Enviar</button>
+      </form>
+    </div>
   </div>
 
-  <script>
-    // Al cargar la página, consultamos la ruta /api/info de nuestro servidor Node.js
-    fetch('/api/info')
-      .then(respuesta => respuesta.json()) // Convertimos la respuesta JSON a objeto JS
-      .then(datos => {
-        // Escribimos el nombre del nodo (ej. nodo-a o nodo-b) dentro de la etiqueta <span>
-        document.getElementById('node-name').textContent = datos.node;
-      })
-      .catch(() => {
-        document.getElementById('node-name').textContent = 'Error de conexión';
-      });
-  </script>
+  <script src="/app.js"></script>
 </body>
 </html>

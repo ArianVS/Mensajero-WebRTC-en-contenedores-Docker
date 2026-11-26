@@ -16,7 +16,16 @@ const wss = new WebSocketServer({ server });
 
 let peerSocket = null;
 
-// Conexión saliente hacia el nodo par mediante DNS de Docker
+// Envía un mensaje a todos los navegadores conectados a ESTE contenedor
+function broadcastToLocalClients(rawText, excludeWs = null) {
+  wss.clients.forEach((client) => {
+    if (client !== excludeWs && !client.isPeerNode && client.readyState === WebSocket.OPEN) {
+      client.send(rawText);
+    }
+  });
+}
+
+// 1. Conexión saliente hacia el otro contenedor Docker usando DNS interno
 function connectToPeer() {
   if (!PEER_URL) return;
 
@@ -24,11 +33,12 @@ function connectToPeer() {
 
   ws.on('open', () => {
     peerSocket = ws;
-    console.log(`[${NODE_NAME}] Enlace WebSocket establecido con el par: ${PEER_URL}`);
+    console.log(`[${NODE_NAME}] Enlace saliente activo con ${PEER_URL}`);
+    ws.send(JSON.stringify({ type: 'node-handshake', originNode: NODE_NAME }));
   });
 
   ws.on('message', (data) => {
-    console.log(`[${NODE_NAME}] Mensaje recibido (vía enlace saliente): ${data.toString()}`);
+    broadcastToLocalClients(data.toString());
   });
 
   ws.on('close', () => {
@@ -38,29 +48,45 @@ function connectToPeer() {
   });
 
   ws.on('error', () => {
-    // El evento 'close' gestiona el reintento silenciosamente mientras arranca el otro contenedor
+    // El evento 'close' gestiona el reintento mientras arranca el otro contenedor
   });
 }
 
-// Servidor WebSocket entrante (recibe conexiones del otro nodo o clientes CLI como wscat)
-wss.on('connection', (ws, req) => {
-  const remote = req.socket.remoteAddress;
-  console.log(`[${NODE_NAME}] Nueva conexión WebSocket entrante desde ${remote}`);
+// 2. Servidor WebSocket entrante (navegadores y el otro contenedor)
+wss.on('connection', (ws) => {
+  ws.isPeerNode = false;
 
   ws.on('message', (rawData) => {
     const text = rawData.toString();
-    console.log(`[${NODE_NAME}] MENSAJE RECIBIDO -> ${text}`);
+    let msg;
+    try {
+      msg = JSON.parse(text);
+    } catch {
+      return;
+    }
 
-    // Retransmitir a cualquier cliente local conectado (excepto el emisor)
-    wss.clients.forEach((client) => {
-      if (client !== ws && client.readyState === WebSocket.OPEN) {
-        client.send(text);
+    if (msg.type === 'node-handshake') {
+      ws.isPeerNode = true;
+      console.log(`[${NODE_NAME}] Nodo par identificado: ${msg.originNode}`);
+      return;
+    }
+
+    if (!msg.originNode) {
+      msg.originNode = NODE_NAME;
+    }
+    const enrichedText = JSON.stringify(msg);
+
+    if (ws.isPeerNode) {
+      broadcastToLocalClients(enrichedText);
+    } else {
+      broadcastToLocalClients(enrichedText, ws);
+      if (peerSocket && peerSocket.readyState === WebSocket.OPEN) {
+        peerSocket.send(enrichedText);
       }
-    });
+    }
   });
 });
 
-// Endpoint de estado del nodo
 app.get('/api/info', (req, res) => {
   res.json({
     node: NODE_NAME,
@@ -68,32 +94,6 @@ app.get('/api/info', (req, res) => {
     peerConnected: Boolean(peerSocket && peerSocket.readyState === WebSocket.OPEN),
     timestamp: new Date().toISOString()
   });
-});
-
-// Endpoint para enviar mensajes de texto al nodo par desde consola (curl)
-app.post('/api/send', (req, res) => {
-  const message = req.body?.message;
-  if (!message) {
-    return res.status(400).json({ error: 'Debes enviar el campo JSON "message"' });
-  }
-
-  if (!peerSocket || peerSocket.readyState !== WebSocket.OPEN) {
-    return res.status(503).json({
-      error: `El par (${PEER_URL}) no está conectado aún`
-    });
-  }
-
-  const payload = JSON.stringify({
-    from: NODE_NAME,
-    type: 'text',
-    message,
-    timestamp: new Date().toISOString()
-  });
-
-  peerSocket.send(payload);
-  console.log(`[${NODE_NAME}] MENSAJE ENVIADO -> ${payload}`);
-
-  return res.json({ status: 'enviado', payload: JSON.parse(payload) });
 });
 
 server.listen(PORT, '0.0.0.0', () => {
