@@ -3,25 +3,34 @@ let ws = null;
 let peerConnection = null;
 let dataChannel = null;
 
-// Constantes para fragmentación y control de flujo (Backpressure)
-const CHUNK_SIZE = 16 * 1024; // 16 KB por paquete SCTP
-const MAX_BUFFERED_AMOUNT = 256 * 1024; // Pausa envío si cola > 256 KB
-const LOW_BUFFERED_THRESHOLD = 64 * 1024; // Reanuda envío cuando cola <= 64 KB
+let localStream = null;
+let isAudioMuted = false;
+let isVideoOff = false;
 
-// Estado de transferencia activa (para detectar cortes a mitad de envío/recepción)
+const CHUNK_SIZE = 16 * 1024;
+const MAX_BUFFERED_AMOUNT = 256 * 1024;
+const LOW_BUFFERED_THRESHOLD = 64 * 1024;
+
 let isSendingFile = false;
 let incomingFile = null;
 
 const nodeNameEl = document.getElementById('node-name');
 const p2pStatusEl = document.getElementById('p2p-status');
 const errorBannerEl = document.getElementById('error-banner');
-const btnConnect = document.getElementById('btn-connect');
+const btnCall = document.getElementById('btn-call');
+const btnMute = document.getElementById('btn-mute');
+const btnCam = document.getElementById('btn-cam');
+const btnHangup = document.getElementById('btn-hangup');
+const remoteVideoEl = document.getElementById('remote-video');
+const localVideoEl = document.getElementById('local-video');
+const videoPlaceholderEl = document.getElementById('video-placeholder');
+
 const messagesEl = document.getElementById('messages');
 const chatForm = document.getElementById('chat-form');
 const chatInput = document.getElementById('chat-input');
 
 const fileInput = document.getElementById('file-input');
-const btnSendFile = document.getElementById('btn-send-file');
+const btnPickFile = document.getElementById('btn-pick-file');
 const fileProgressEl = document.getElementById('file-progress');
 const fileStatusEl = document.getElementById('file-status');
 
@@ -113,21 +122,123 @@ function appendMediaMessage(sender, fileName, fileSize, mimeType, blobUrl, sha25
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
+function stopLocalTracks() {
+  if (localStream) {
+    localStream.getTracks().forEach((track) => track.stop());
+    localStream = null;
+  }
+  isAudioMuted = false;
+  isVideoOff = false;
+
+  localVideoEl.srcObject = null;
+  localVideoEl.style.display = 'none';
+  localVideoEl.style.opacity = '1';
+
+  remoteVideoEl.srcObject = null;
+  remoteVideoEl.style.display = 'none';
+  videoPlaceholderEl.style.display = 'block';
+
+  btnMute.disabled = true;
+  btnMute.textContent = 'Silenciar';
+  btnMute.className = '';
+
+  btnCam.disabled = true;
+  btnCam.textContent = 'Cámara';
+  btnCam.className = '';
+}
+
 function setPeerConnectedUI(connected, reason = '') {
   if (connected) {
     clearError();
-    p2pStatusEl.textContent = 'Otro extremo: Conectado';
+    p2pStatusEl.textContent = 'Estado: par conectado';
     p2pStatusEl.className = 'badge';
-    btnConnect.disabled = true;
-    btnSendFile.disabled = false;
+    btnCall.disabled = true;
+    btnHangup.disabled = false;
+    btnPickFile.disabled = false;
   } else {
-    p2pStatusEl.textContent = 'Otro extremo: Desconectado';
+    p2pStatusEl.textContent = 'Estado: par desconectado';
     p2pStatusEl.className = reason ? 'badge err' : 'badge warn';
-    btnConnect.disabled = false;
-    btnSendFile.disabled = true;
-    if (reason) showError(reason);
+    btnCall.disabled = false;
+    btnHangup.disabled = true;
+    btnPickFile.disabled = true;
+    stopLocalTracks();
+    if (reason) {
+      showError(reason);
+    }
   }
 }
+
+async function captureLocalMedia() {
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    showError('El navegador no soporta captura multimedia o no está en contexto seguro HTTPS.');
+    return null;
+  }
+
+  try {
+    localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+  } catch (err) {
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+      showError('Cámara no disponible o en uso: se conectará solo con micrófono.');
+    } catch (audioErr) {
+      let detail = 'Permiso denegado o sin cámara/micrófono disponible.';
+      if (err.name === 'NotAllowedError') {
+        detail = 'Permiso de cámara y micrófono denegado por el usuario en el navegador.';
+      } else if (err.name === 'NotFoundError') {
+        detail = 'No se detectó cámara ni micrófono conectados en este equipo.';
+      } else if (err.name === 'NotReadableError') {
+        detail = 'La cámara o el micrófono están siendo usados por otra aplicación.';
+      }
+      showError(`Audio/Video desactivado: ${detail} Puedes seguir usando chat y archivos.`);
+      return null;
+    }
+  }
+
+  localVideoEl.srcObject = localStream;
+  localVideoEl.style.display = localStream.getVideoTracks().length > 0 ? 'block' : 'none';
+
+  btnMute.disabled = localStream.getAudioTracks().length === 0;
+  btnCam.disabled = localStream.getVideoTracks().length === 0;
+  return localStream;
+}
+
+btnMute.addEventListener('click', () => {
+  if (!localStream) {
+    return;
+  }
+  const audioTracks = localStream.getAudioTracks();
+  if (audioTracks.length === 0) {
+    return;
+  }
+  isAudioMuted = !isAudioMuted;
+  audioTracks.forEach((t) => {
+    t.enabled = !isAudioMuted;
+  });
+  btnMute.textContent = isAudioMuted ? 'Silenciado' : 'Silenciar';
+  btnMute.className = isAudioMuted ? 'active-warn' : '';
+});
+
+btnCam.addEventListener('click', () => {
+  if (!localStream) {
+    return;
+  }
+  const videoTracks = localStream.getVideoTracks();
+  if (videoTracks.length === 0) {
+    return;
+  }
+  isVideoOff = !isVideoOff;
+  videoTracks.forEach((t) => {
+    t.enabled = !isVideoOff;
+  });
+  localVideoEl.style.opacity = isVideoOff ? '0.25' : '1';
+  btnCam.textContent = isVideoOff ? 'Cámara Off' : 'Cámara';
+  btnCam.className = isVideoOff ? 'active-warn' : '';
+});
+
+btnHangup.addEventListener('click', () => {
+  sendSignal('peer-bye');
+  handleRemoteDisconnect('Llamada finalizada.');
+});
 
 function initSignaling() {
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -145,7 +256,7 @@ function initSignaling() {
         await peerConnection.addIceCandidate(new RTCIceCandidate(msg.payload));
       }
     } else if (msg.type === 'peer-bye') {
-      handleRemoteDisconnect('El otro extremo cerró la sesión o se desconectó.');
+      handleRemoteDisconnect('El otro extremo colgó o se desconectó.');
     }
   };
 }
@@ -164,7 +275,6 @@ function sendSignal(type, payload = {}) {
 function handleRemoteDisconnect(baseMessage) {
   let finalMessage = baseMessage;
 
-  // Si había una transferencia de archivo en progreso, reportar el corte explícitamente
   if (isSendingFile || incomingFile !== null) {
     finalMessage = 'Transferencia de archivo interrumpida: el otro extremo se desconectó antes de completar el envío.';
     isSendingFile = false;
@@ -189,6 +299,24 @@ function createPeerConnection() {
     peerConnection.close();
   }
   peerConnection = new RTCPeerConnection(rtcConfig);
+
+  if (localStream) {
+    localStream.getTracks().forEach((track) => {
+      peerConnection.addTrack(track, localStream);
+    });
+  }
+
+  peerConnection.ontrack = (event) => {
+    if (event.streams && event.streams[0]) {
+      remoteVideoEl.srcObject = event.streams[0];
+    } else {
+      const inboundStream = new MediaStream();
+      inboundStream.addTrack(event.track);
+      remoteVideoEl.srcObject = inboundStream;
+    }
+    videoPlaceholderEl.style.display = 'none';
+    remoteVideoEl.style.display = 'block';
+  };
 
   peerConnection.onicecandidate = (event) => {
     if (event.candidate) {
@@ -222,14 +350,12 @@ function setupDataChannel(channel) {
   };
 
   dataChannel.onmessage = async (event) => {
-    // 1. Tramas de control o chat (JSON string)
     if (typeof event.data === 'string') {
       const data = JSON.parse(event.data);
 
       if (data.type === 'chat') {
         appendMessage(data.from, data.text, false);
       } else if (data.type === 'file-meta') {
-        // Inicia recepción de un nuevo archivo
         incomingFile = {
           from: data.from,
           name: data.name,
@@ -242,12 +368,13 @@ function setupDataChannel(channel) {
         fileProgressEl.value = 0;
         fileStatusEl.textContent = `Recibiendo "${data.name}" (${formatBytes(data.size)})... 0%`;
       } else if (data.type === 'file-end') {
-        if (!incomingFile) return;
+        if (!incomingFile) {
+          return;
+        }
 
         const completed = incomingFile;
         incomingFile = null;
 
-        // Reconstruir Blob en memoria y verificar integridad SHA-256
         const blob = new Blob(completed.chunks, { type: completed.mime });
         const fullBuffer = await blob.arrayBuffer();
         const actualHash = await computeSHA256(fullBuffer);
@@ -275,18 +402,16 @@ function setupDataChannel(channel) {
       return;
     }
 
-    // 2. Tramas binarias puras (ArrayBuffer de 16 KB)
     if (incomingFile && event.data instanceof ArrayBuffer) {
       incomingFile.chunks.push(event.data);
       incomingFile.receivedBytes += event.data.byteLength;
       const pct = Math.min(100, Math.round((incomingFile.receivedBytes / incomingFile.size) * 100));
       fileProgressEl.value = pct;
-      fileStatusEl.textContent = `Recibiendo "${incomingFile.name}"... ${pct}% (${formatBytes(incomingFile.receivedBytes)} /${formatBytes(incomingFile.size)})`;
+      fileStatusEl.textContent = `Recibiendo "${incomingFile.name}"... ${pct}% (${formatBytes(incomingFile.receivedBytes)} / ${formatBytes(incomingFile.size)})`;
     }
   };
 }
 
-// Espera a que el búfer de salida SCTP baje antes de seguir enviando chunks
 function waitForBufferDrain() {
   return new Promise((resolve) => {
     if (!dataChannel || dataChannel.bufferedAmount <= MAX_BUFFERED_AMOUNT) {
@@ -301,24 +426,29 @@ function waitForBufferDrain() {
   });
 }
 
-btnSendFile.addEventListener('click', async () => {
+btnPickFile.addEventListener('click', () => {
+  fileInput.click();
+});
+
+fileInput.addEventListener('change', async () => {
   const file = fileInput.files[0];
   if (!file) {
-    showError('Selecciona primero un archivo para enviar.');
     return;
   }
   if (!dataChannel || dataChannel.readyState !== 'open') {
     showError('No se puede enviar el archivo: el otro extremo no está conectado.');
+    fileInput.value = '';
     return;
   }
   if (isSendingFile) {
     showError('Ya hay una transferencia en curso. Espera a que termine.');
+    fileInput.value = '';
     return;
   }
 
   clearError();
   isSendingFile = true;
-  btnSendFile.disabled = true;
+  btnPickFile.disabled = true;
   fileProgressEl.value = 0;
   fileStatusEl.textContent = `Calculando SHA-256 de "${file.name}"...`;
 
@@ -376,13 +506,16 @@ btnSendFile.addEventListener('click', async () => {
   } finally {
     isSendingFile = false;
     if (dataChannel && dataChannel.readyState === 'open') {
-      btnSendFile.disabled = false;
+      btnPickFile.disabled = false;
     }
   }
 });
 
-btnConnect.addEventListener('click', async () => {
+btnCall.addEventListener('click', async () => {
   clearError();
+  if (!localStream) {
+    await captureLocalMedia();
+  }
   createPeerConnection();
   const channel = peerConnection.createDataChannel('mensajero-p2p', { ordered: true });
   setupDataChannel(channel);
@@ -394,6 +527,9 @@ btnConnect.addEventListener('click', async () => {
 
 async function handleOffer(offer) {
   clearError();
+  if (!localStream) {
+    await captureLocalMedia();
+  }
   createPeerConnection();
   await peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
   const answer = await peerConnection.createAnswer();
@@ -408,7 +544,9 @@ async function handleAnswer(answer) {
 chatForm.addEventListener('submit', (e) => {
   e.preventDefault();
   const text = chatInput.value.trim();
-  if (!text) return;
+  if (!text) {
+    return;
+  }
 
   if (!dataChannel || dataChannel.readyState !== 'open') {
     showError('No se puede enviar el mensaje: el otro extremo no está conectado.');
