@@ -2,6 +2,7 @@ let myNodeName = 'desconocido';
 let ws = null;
 let peerConnection = null;
 let dataChannel = null;
+let pendingIceCandidates = [];
 
 let localStream = null;
 let isAudioMuted = false;
@@ -149,7 +150,6 @@ function stopLocalTracks() {
 
 function setPeerConnectedUI(connected, reason = '') {
   if (connected) {
-    clearError();
     p2pStatusEl.textContent = 'Estado: par conectado';
     p2pStatusEl.className = 'badge';
     btnCall.disabled = true;
@@ -179,17 +179,17 @@ async function captureLocalMedia() {
   } catch (err) {
     try {
       localStream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
-      showError('Cámara no disponible o en uso: se conectará solo con micrófono.');
+      showError('Cámara ocupada por otra pestaña/app: se conectará solo con micrófono.');
     } catch (audioErr) {
       let detail = 'Permiso denegado o sin cámara/micrófono disponible.';
       if (err.name === 'NotAllowedError') {
-        detail = 'Permiso de cámara y micrófono denegado por el usuario en el navegador.';
+        detail = 'Permiso de cámara y micrófono denegado en el navegador.';
       } else if (err.name === 'NotFoundError') {
         detail = 'No se detectó cámara ni micrófono conectados en este equipo.';
       } else if (err.name === 'NotReadableError') {
         detail = 'La cámara o el micrófono están siendo usados por otra aplicación.';
       }
-      showError(`Audio/Video desactivado: ${detail} Puedes seguir usando chat y archivos.`);
+      showError(`Audio/Video local desactivado: ${detail} Puedes recibir video, chatear y enviar archivos.`);
       return null;
     }
   }
@@ -252,8 +252,12 @@ function initSignaling() {
     } else if (msg.type === 'answer') {
       await handleAnswer(msg.payload);
     } else if (msg.type === 'ice-candidate') {
-      if (peerConnection && msg.payload) {
-        await peerConnection.addIceCandidate(new RTCIceCandidate(msg.payload));
+      if (msg.payload) {
+        if (peerConnection && peerConnection.remoteDescription) {
+          await peerConnection.addIceCandidate(new RTCIceCandidate(msg.payload));
+        } else {
+          pendingIceCandidates.push(msg.payload);
+        }
       }
     } else if (msg.type === 'peer-bye') {
       handleRemoteDisconnect('El otro extremo colgó o se desconectó.');
@@ -283,11 +287,15 @@ function handleRemoteDisconnect(baseMessage) {
     fileStatusEl.textContent = 'Transferencia abortada por desconexión.';
   }
 
+  pendingIceCandidates = [];
+
   if (dataChannel) {
+    dataChannel.onclose = null;
     dataChannel.close();
     dataChannel = null;
   }
   if (peerConnection) {
+    peerConnection.onconnectionstatechange = null;
     peerConnection.close();
     peerConnection = null;
   }
@@ -296,14 +304,19 @@ function handleRemoteDisconnect(baseMessage) {
 
 function createPeerConnection() {
   if (peerConnection) {
+    peerConnection.onconnectionstatechange = null;
     peerConnection.close();
   }
+  pendingIceCandidates = [];
   peerConnection = new RTCPeerConnection(rtcConfig);
 
   if (localStream) {
     localStream.getTracks().forEach((track) => {
       peerConnection.addTrack(track, localStream);
     });
+  } else {
+    peerConnection.addTransceiver('video', { direction: 'recvonly' });
+    peerConnection.addTransceiver('audio', { direction: 'recvonly' });
   }
 
   peerConnection.ontrack = (event) => {
@@ -325,8 +338,11 @@ function createPeerConnection() {
   };
 
   peerConnection.onconnectionstatechange = () => {
+    if (!peerConnection) {
+      return;
+    }
     const state = peerConnection.connectionState;
-    if (state === 'disconnected' || state === 'failed' || state === 'closed') {
+    if (state === 'failed' || state === 'closed') {
       handleRemoteDisconnect('Se perdió la conexión P2P: el otro extremo se desconectó.');
     }
   };
@@ -334,6 +350,20 @@ function createPeerConnection() {
   peerConnection.ondatachannel = (event) => {
     setupDataChannel(event.channel);
   };
+}
+
+async function flushPendingIceCandidates() {
+  if (!peerConnection || !peerConnection.remoteDescription) {
+    return;
+  }
+  while (pendingIceCandidates.length > 0) {
+    const candidate = pendingIceCandidates.shift();
+    try {
+      await peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
+    } catch (e) {
+      console.warn('Error aplicando candidato ICE en cola:', e);
+    }
+  }
 }
 
 function setupDataChannel(channel) {
@@ -513,6 +543,7 @@ fileInput.addEventListener('change', async () => {
 
 btnCall.addEventListener('click', async () => {
   clearError();
+  btnCall.disabled = true;
   if (!localStream) {
     await captureLocalMedia();
   }
@@ -532,13 +563,18 @@ async function handleOffer(offer) {
   }
   createPeerConnection();
   await peerConnection.setRemoteDescription(new RTCSessionDescription(offer));
+  await flushPendingIceCandidates();
   const answer = await peerConnection.createAnswer();
   await peerConnection.setLocalDescription(answer);
   sendSignal('answer', answer);
 }
 
 async function handleAnswer(answer) {
+  if (!peerConnection) {
+    return;
+  }
   await peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
+  await flushPendingIceCandidates();
 }
 
 chatForm.addEventListener('submit', (e) => {
